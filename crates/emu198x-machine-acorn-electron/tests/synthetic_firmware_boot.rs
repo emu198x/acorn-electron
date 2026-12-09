@@ -28,7 +28,7 @@
 
 use std::path::PathBuf;
 
-use machine_acorn_electron::AcornElectron;
+use emu198x_machine_acorn_electron::AcornElectron;
 
 /// Every logical colour mapped to physical red.
 const RED: u32 = 0xFFFF_0000;

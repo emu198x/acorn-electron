@@ -7,7 +7,7 @@
 //! `EMU198X_ELECTRON_ADFS`.
 //!
 //! ```text
-//! cargo test -p machine-acorn-electron --test plus3_adfs -- --ignored
+//! cargo test -p emu198x-machine-acorn-electron --test plus3_adfs -- --ignored
 //! ```
 //!
 //! The disc is built here, so no image is needed: a blank M-format ADFS disc
@@ -45,8 +45,8 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
+use emu198x_machine_acorn_electron::{AcornElectron, adfs_disk};
 use format198x_acorn_adfs::{Format, SECTOR_SIZE, blank};
-use machine_acorn_electron::{AcornElectron, adfs_disk};
 
 fn rom(env_var: &str, file: &str) -> Option<Vec<u8>> {
     let path = env::var(env_var).map(PathBuf::from).ok().or_else(|| {

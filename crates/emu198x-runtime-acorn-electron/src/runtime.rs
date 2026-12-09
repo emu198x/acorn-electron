@@ -11,13 +11,13 @@
 //! ADFS `.adf` and `.adl` images load, eject and export as the image they
 //! are, with whatever the machine has written.
 
-use common_acorn_cassette::{TapePulse, csw};
+use emu198x_common_acorn_cassette::{TapePulse, csw};
+use emu198x_machine_acorn_electron::AcornElectron;
 use emu198x_shell::{
     AudioPacket, CapabilitySet, ControlCommand, FirmwareSet, FramePacket, HostIo, MachineCore,
     MachineError, MachineProfile, MachineTime, MediaKind, MediaSet, MediaTransportAction,
     PixelFormat, ResetKind, RunResult, StopReason,
 };
-use machine_acorn_electron::AcornElectron;
 
 use crate::input::apply_input_event;
 use crate::profiles::{
@@ -387,7 +387,7 @@ impl MachineCore for ElectronRuntime {
                     let pulses = if csw::is_csw(image.bytes) {
                         csw::to_pulses(image.bytes).map_err(|error| error.to_string())
                     } else {
-                        common_acorn_cassette::uef::parse(image.bytes)
+                        emu198x_common_acorn_cassette::uef::parse(image.bytes)
                             .map(|tape| tape.pulses)
                             .map_err(|error| error.to_string())
                     }
@@ -402,11 +402,12 @@ impl MachineCore for ElectronRuntime {
                 }
                 MediaKind::Disk => {
                     let drive = self.disk_drive(slot)?;
-                    let disk = machine_acorn_electron::adfs_disk(image.bytes, image.writable)
-                        .map_err(|reason| MachineError::InvalidMedia {
-                            slot: slot.to_owned(),
-                            reason: reason.to_string(),
-                        })?;
+                    let disk =
+                        emu198x_machine_acorn_electron::adfs_disk(image.bytes, image.writable)
+                            .map_err(|reason| MachineError::InvalidMedia {
+                                slot: slot.to_owned(),
+                                reason: reason.to_string(),
+                            })?;
                     let Some(machine) = self.machine.as_mut() else {
                         return Err(MachineError::InvalidRequest {
                             reason: "load the OS and BASIC ROMs before a disc".to_owned(),
@@ -461,7 +462,7 @@ impl MachineCore for ElectronRuntime {
             if bits.is_empty() {
                 return Err(invalid("no cassette recording".to_owned()));
             }
-            return common_acorn_cassette::uef::encode_cuts_bits(bits).map_err(invalid);
+            return emu198x_common_acorn_cassette::uef::encode_cuts_bits(bits).map_err(invalid);
         }
         let drive = self.disk_drive(slot)?;
         let disk = self

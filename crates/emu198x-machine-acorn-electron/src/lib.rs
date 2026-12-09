@@ -74,7 +74,7 @@
 mod cassette_output;
 pub mod plus3;
 
-use common_acorn_cassette::{CassetteEvent, CassetteReceiver, TapePulse};
+use emu198x_common_acorn_cassette::{CassetteEvent, CassetteReceiver, TapePulse};
 use emu198x_mos_6502::M6502;
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;

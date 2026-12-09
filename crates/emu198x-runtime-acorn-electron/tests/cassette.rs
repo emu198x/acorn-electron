@@ -5,11 +5,11 @@
 
 use std::{fs, path::PathBuf};
 
+use emu198x_runtime_acorn_electron::{ElectronRuntime, Model};
 use emu198x_shell::{
     FamilyRuntime, HeadlessSession, MachineCore, MachineError, MediaImage, MediaKind, MediaSet,
     ResetKind, ScriptMediaKind, ScriptStep,
 };
-use runtime_acorn_electron::{ElectronRuntime, Model};
 
 /// A minimal valid UEF: magic + version, a carrier tone, and one data byte.
 fn uef_with_byte(byte: u8) -> Vec<u8> {

@@ -1,7 +1,7 @@
-use emu198x_shell::{FamilyRuntime, FirmwareImage, FirmwareSet, MachineCore};
-use runtime_acorn_electron::{
+use emu198x_runtime_acorn_electron::{
     ADFS_FIRMWARE_ID, BASIC_FIRMWARE_ID, ElectronRuntime, Model, OS_FIRMWARE_ID,
 };
+use emu198x_shell::{FamilyRuntime, FirmwareImage, FirmwareSet, MachineCore};
 
 #[test]
 fn catalogue_builds_both_profiles() {

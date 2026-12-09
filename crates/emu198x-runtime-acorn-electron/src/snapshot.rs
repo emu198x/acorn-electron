@@ -5,8 +5,8 @@
 //! cold-booted from the ROMs. Mirrors the SG-1000 / Game Boy shape: a borrowing
 //! envelope for encode (no clone), an owning envelope for decode.
 
+use emu198x_machine_acorn_electron::{AcornElectron, CassetteOutput};
 use emu198x_shell::{MachineCore, MachineError, MachineTime};
-use machine_acorn_electron::{AcornElectron, CassetteOutput};
 use serde::{Deserialize, Serialize};
 
 use crate::runtime::ElectronRuntime;
@@ -86,8 +86,8 @@ mod tests {
     use super::{ElectronSnapshot, decode};
     use crate::profiles::Model;
     use crate::runtime::ElectronRuntime;
+    use emu198x_machine_acorn_electron::AcornElectron;
     use emu198x_shell::{MachineCore, MachineError};
-    use machine_acorn_electron::AcornElectron;
 
     /// A future-version envelope is rejected before any state is touched.
     #[test]

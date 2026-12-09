@@ -1,7 +1,7 @@
 //! Family-owned query surface for the Electron runtime.
 
+use emu198x_machine_acorn_electron::AcornElectron;
 use emu198x_shell::{QueryError, QueryResult, SessionQueryProvider};
-use machine_acorn_electron::AcornElectron;
 use serde_json::json;
 
 use crate::runtime::ElectronRuntime;
@@ -104,7 +104,7 @@ impl SessionQueryProvider<ElectronRuntime> for ElectronSessionQueryProvider {
 }
 
 /// A drive's disc as JSON: `null` when empty.
-fn disk_json(disk: Option<&machine_acorn_electron::Disk>) -> serde_json::Value {
+fn disk_json(disk: Option<&emu198x_machine_acorn_electron::Disk>) -> serde_json::Value {
     disk.map_or(serde_json::Value::Null, |d| {
         json!({
             "tracks": d.tracks(),
@@ -118,7 +118,7 @@ fn disk_json(disk: Option<&machine_acorn_electron::Disk>) -> serde_json::Value {
 fn plus3<'a>(
     runtime: &'a ElectronRuntime,
     path: &str,
-) -> Result<&'a machine_acorn_electron::Plus3, QueryError> {
+) -> Result<&'a emu198x_machine_acorn_electron::Plus3, QueryError> {
     loaded(runtime, path)?
         .plus3()
         .ok_or_else(|| QueryError::UnavailablePath {

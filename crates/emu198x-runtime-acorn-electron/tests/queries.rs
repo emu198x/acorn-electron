@@ -4,8 +4,8 @@
 //! generic `query` surface. Synthetic 16 KiB OS + BASIC ROMs make the
 //! machine debuggable without external firmware.
 
+use emu198x_runtime_acorn_electron::{ElectronRuntime, ElectronSessionQueryProvider, Model};
 use emu198x_shell::SessionQueryProvider;
-use runtime_acorn_electron::{ElectronRuntime, ElectronSessionQueryProvider, Model};
 
 fn loaded() -> ElectronRuntime {
     ElectronRuntime::new(Model::Electron, vec![0u8; 16384], vec![0u8; 16384])

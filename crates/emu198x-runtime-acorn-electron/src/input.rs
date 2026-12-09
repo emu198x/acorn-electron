@@ -9,8 +9,8 @@
 //! the four rows back on D0-D3. The table below is transcribed from MAME's
 //! `acorn/electron.cpp` `LINE.0`-`LINE.13` port definitions.
 
+use emu198x_machine_acorn_electron::AcornElectron;
 use emu198x_shell::{InputEvent, KeyTiming, KeyboardTarget, STANDARD_KEY_TIMING};
-use machine_acorn_electron::AcornElectron;
 
 pub(crate) fn apply_input_event(machine: &mut AcornElectron, event: &InputEvent) {
     if let InputEvent::Key { name, pressed } = event

@@ -14,7 +14,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use machine_acorn_electron::AcornElectron;
+use emu198x_machine_acorn_electron::AcornElectron;
 
 fn rom_path(env_key: &str, default_name: &str) -> Option<PathBuf> {
     if let Ok(p) = env::var(env_key) {
