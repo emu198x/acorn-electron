@@ -1,0 +1,3 @@
+# Carried from emu198x/emu198x's .gitattributes with these paths.
+/test-data/acorn/bbc-micro/csw/*.csw binary
+/test-data/synthetic-firmware/acorn-electron*.rom binary
