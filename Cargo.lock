@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "emu198x-machine-acorn-electron"
-version = "0.53.3"
+version = "0.53.4"
 dependencies = [
  "emu198x-common-acorn-cassette",
  "emu198x-mos-6502",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "emu198x-runtime-acorn-electron"
-version = "0.54.0"
+version = "0.54.1"
 dependencies = [
  "emu198x-common-acorn-cassette",
  "emu198x-machine-acorn-electron",
