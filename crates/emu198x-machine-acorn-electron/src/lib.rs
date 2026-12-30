@@ -320,6 +320,29 @@ impl ElectronUla {
         data & 0x0F
     }
 
+    /// Run the sound counter for `ticks` of the constant 2 MHz clock.
+    fn run_sound(&mut self, mut ticks: u32) {
+        while ticks != 0 {
+            // The ticks before one that toggles the output or takes a sample.
+            let to_sample = (CPU_CLOCK_HZ - 1 - self.audio_accum as u32) / AUDIO_SAMPLE_RATE;
+            let to_toggle = if self.sound_enabled {
+                u32::from(self.sound_counter.saturating_sub(1))
+            } else {
+                u32::MAX
+            };
+            let quiet = to_sample.min(to_toggle).min(ticks);
+            if self.sound_enabled {
+                self.sound_counter -= quiet as u16;
+            }
+            self.audio_accum += u64::from(AUDIO_SAMPLE_RATE * quiet);
+            ticks -= quiet;
+            if ticks != 0 {
+                self.tick_sound();
+                ticks -= 1;
+            }
+        }
+    }
+
     fn tick_sound(&mut self) {
         if self.sound_enabled {
             if self.sound_counter <= 1 {
@@ -552,7 +575,11 @@ impl AcornElectron {
         let start = self.master_ticks;
         let frame = self.frame_count;
         while self.frame_count == frame {
-            self.tick_cpu_cycle();
+            if self.can_run_ahead() {
+                self.run_ahead();
+            } else {
+                self.tick_cpu_cycle();
+            }
         }
         (self.master_ticks - start, true)
     }
@@ -595,6 +622,43 @@ impl AcornElectron {
         }
     }
 
+    /// Whether only the sound moves between the CPU's accesses to the ULA:
+    /// no disc interface is fitted, and the cassette shifts nothing either way.
+    fn can_run_ahead(&self) -> bool {
+        self.plus3.is_none() && !self.cassette_moves()
+    }
+
+    /// Run the CPU to the end of the scanline, or to its next access to the
+    /// ULA, then bring the sound up to it. The ULA raises interrupts only
+    /// between lines, so the interrupt line holds still.
+    ///
+    /// Only call this while [`can_run_ahead`](Self::can_run_ahead).
+    fn run_ahead(&mut self) {
+        let line_end = self.frame_base + u64::from(self.scanline + 1) * CYCLES_PER_SCANLINE;
+        let mut heard = self.master_ticks;
+        self.cpu.irq = self.ula.irq_active();
+        while self.master_ticks < line_end {
+            self.cpu.tick();
+            let addr = self.cpu.addr;
+            let cost = self.cycle_ticks(addr);
+            self.cpu_cycles += 1;
+            if matches!(addr, 0xFE00..=0xFE0F) {
+                self.ula.run_sound((self.master_ticks - heard) as u32);
+                heard = self.master_ticks;
+                self.access_bus();
+                self.master_ticks += cost;
+                self.ula.run_sound(cost as u32);
+                self.tick_cassette(cost);
+                heard += cost;
+                break;
+            }
+            self.access_bus();
+            self.master_ticks += cost;
+        }
+        self.ula.run_sound((self.master_ticks - heard) as u32);
+        self.finish_passed_scanlines();
+    }
+
     fn tick_cpu_cycle(&mut self) {
         // The ULA drives IRQ as a level, so the CPU has to see the line
         // as it stands on this cycle. This used to be sampled once per
@@ -606,22 +670,8 @@ impl AcornElectron {
         // for it, part-way through loading (#1193).
         self.cpu.irq = self.ula.irq_active();
         self.cpu.tick();
-        let addr = self.cpu.addr;
-        let halt = self.display_halt_ticks(addr, self.master_ticks - self.frame_base);
-        // On an odd 2 MHz tick, RAM must wait half a 1 MHz cycle for its
-        // next slot. The display-fetch halt already accounts for resync
-        // when it holds the CPU (Electron Advanced User Guide §15.3.2).
-        let ram_sync = if addr <= 0x7fff && halt == 0 {
-            self.master_ticks & 1
-        } else {
-            0
-        };
-        let cost = self.access_master_ticks(addr) + halt + ram_sync;
-        if self.cpu.rw {
-            self.cpu.data_in = self.mem_read(self.cpu.addr);
-        } else {
-            self.mem_write(self.cpu.addr, self.cpu.data);
-        }
+        let cost = self.cycle_ticks(self.cpu.addr);
+        self.access_bus();
         // The ULA sound runs off the constant 2 MHz clock, so it ticks
         // once per master tick (one or two per CPU cycle).
         for _ in 0..cost {
@@ -635,8 +685,36 @@ impl AcornElectron {
         self.tick_cassette(cost);
         self.master_ticks += cost;
         self.cpu_cycles += 1;
-        // A cycle can cost more than one tick, so it may carry the machine
-        // over more than one line boundary.
+        self.finish_passed_scanlines();
+    }
+
+    /// Master ticks the CPU's current cycle takes, accessing `addr`.
+    fn cycle_ticks(&self, addr: u16) -> u64 {
+        let halt = self.display_halt_ticks(addr, self.master_ticks - self.frame_base);
+        // On an odd 2 MHz tick, RAM must wait half a 1 MHz cycle for its
+        // next slot. The display-fetch halt already accounts for resync
+        // when it holds the CPU (Electron Advanced User Guide §15.3.2).
+        let ram_sync = if addr <= 0x7fff && halt == 0 {
+            self.master_ticks & 1
+        } else {
+            0
+        };
+        self.access_master_ticks(addr) + halt + ram_sync
+    }
+
+    /// Serve the CPU's access for the current cycle.
+    fn access_bus(&mut self) {
+        if self.cpu.rw {
+            self.cpu.data_in = self.mem_read(self.cpu.addr);
+        } else {
+            self.mem_write(self.cpu.addr, self.cpu.data);
+        }
+    }
+
+    /// Finish each scanline the last cycle completed. A cycle can cost more
+    /// than one tick, so it may carry the machine over more than one line
+    /// boundary.
+    fn finish_passed_scanlines(&mut self) {
         while self.master_ticks
             >= self.frame_base + u64::from(self.scanline + 1) * CYCLES_PER_SCANLINE
         {
@@ -644,10 +722,19 @@ impl AcornElectron {
         }
     }
 
+    fn deck_engaged(&self) -> bool {
+        self.ula.misc_control & MOTOR_BIT != 0 && self.deck_running
+    }
+
+    /// Whether [`tick_cassette`](Self::tick_cassette) has anything to do.
+    fn cassette_moves(&self) -> bool {
+        self.ula.misc_control & COMMS_MODE_MASK == CASSETTE_OUTPUT_MODE || self.deck_engaged()
+    }
+
     /// Clock the output shifter or deliver recovered input to the ULA. The
     /// motor and deck gate tape motion independently of the output shifter.
     fn tick_cassette(&mut self, cost: u64) {
-        let deck_engaged = self.ula.misc_control & MOTOR_BIT != 0 && self.deck_running;
+        let deck_engaged = self.deck_engaged();
         if self.ula.misc_control & COMMS_MODE_MASK == CASSETTE_OUTPUT_MODE {
             if self.cassette_output.advance(cost, deck_engaged)
                 && self.ula.interrupt_status & TX_EMPTY_IRQ == 0
@@ -900,22 +987,20 @@ impl AcornElectron {
         // Lines past the displayed area, and the two-line gap between text
         // rows, show the background colour rather than glyph data.
         if !self.ula.fetches_display_line(line) {
-            for x in 0..FB_WIDTH as usize {
-                self.framebuffer[offset + x] = background;
-            }
+            self.framebuffer[offset..offset + FB_WIDTH as usize].fill(background);
             return;
         }
 
         let bpp = self.ula.bpp() as usize;
         let cols = self.ula.bytes_per_line();
         let pixel_width = self.ula.pixel_width();
-        let pixels_per_byte = 8 / bpp;
         let pitch = self.ula.char_pitch();
         let char_line = line % pitch;
         let char_row = line / pitch;
         let screen_base = self.ula.screen_start as usize;
         let screen_size = self.ula.screen_size();
-        for col in 0..cols {
+        let row = &mut self.framebuffer[offset..offset + FB_WIDTH as usize];
+        for (col, cell) in row.chunks_exact_mut(FB_WIDTH as usize / cols).enumerate() {
             // The Electron stores each 8×8 cell as eight consecutive bytes
             // (one per glyph line), so columns step by 8 and the scanline
             // within the cell is the low offset. Addresses that overflow the
@@ -925,7 +1010,7 @@ impl AcornElectron {
                 addr -= screen_size;
             }
             let byte = self.ram[addr & 0x7FFF];
-            for px in 0..pixels_per_byte {
+            for (px, dots) in cell.chunks_exact_mut(pixel_width).enumerate() {
                 let colour_idx = match bpp {
                     1 => (byte >> (7 - px)) & 0x01,
                     2 => {
@@ -943,13 +1028,7 @@ impl AcornElectron {
                     }
                     _ => 0,
                 };
-                let argb = self.ula.colour(colour_idx);
-                let fb_x = (col * pixels_per_byte + px) * pixel_width;
-                for w in 0..pixel_width {
-                    if fb_x + w < FB_WIDTH as usize {
-                        self.framebuffer[offset + fb_x + w] = argb;
-                    }
-                }
+                dots.fill(self.ula.colour(colour_idx));
             }
         }
     }
@@ -1087,6 +1166,156 @@ impl AcornElectron {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Random(u32);
+
+    impl Random {
+        fn below(&mut self, limit: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 17;
+            self.0 ^= self.0 << 5;
+            (self.0 >> 8) as usize % limit
+        }
+
+        fn byte(&mut self) -> u8 {
+            self.below(256) as u8
+        }
+
+        fn pick(&mut self, from: &[u8]) -> u8 {
+            from[self.below(from.len())]
+        }
+    }
+
+    /// Straight-line code that draws, changes the ULA's registers and waits.
+    fn random_code(random: &mut Random, length: usize, tape: bool) -> Vec<u8> {
+        let store = |code: &mut Vec<u8>, value: u8, addr: u16| {
+            code.extend([0xA9, value, 0x8D, addr as u8, (addr >> 8) as u8]);
+        };
+        let mut code = Vec::new();
+        while code.len() < length {
+            match random.below(14) {
+                0..=2 => {
+                    let addr = 0x3000 + random.below(0x5000) as u16;
+                    store(&mut code, random.byte(), addr);
+                }
+                3 => {
+                    let [low, high] = (0x3000 + random.below(0x4F00) as u16).to_le_bytes();
+                    // LDX #n; loop: TXA; STA addr,X; DEX; BNE loop
+                    code.extend([0xA2, random.byte(), 0x8A, 0x9D, low, high, 0xCA, 0xD0, 0xF9]);
+                }
+                4 | 5 => {
+                    // Sound pitch, and a mode with the sound on or off.
+                    let pitch = if random.below(2) == 0 {
+                        random.byte()
+                    } else {
+                        random.byte() & 7
+                    };
+                    store(&mut code, pitch, 0xFE06);
+                    let function = if tape {
+                        random.pick(&[0, 2, 4, 0x40, 0x44, 0x46])
+                    } else {
+                        2
+                    };
+                    store(&mut code, random.byte() & 0x38 | function, 0xFE07);
+                }
+                6 => store(&mut code, random.byte(), 0xFE08 + random.below(8) as u16),
+                7 => {
+                    store(&mut code, random.byte(), 0xFE02);
+                    store(&mut code, 0x10 | random.byte() & 0x2F, 0xFE03);
+                }
+                8 => {
+                    let page = random.pick(&[4, 8, 9, 10, 11, 12, 15]);
+                    store(&mut code, page | random.byte() & 0x40, 0xFE05);
+                    code.extend([0xAD, random.byte(), 0x80 | random.byte() & 0x3F]);
+                }
+                9 => code.extend([0xAD, random.pick(&[0x00, 0x04, 0x07]), 0xFE]),
+                10 => code.extend([0xE6, random.byte() | 0x80]), // INC zero page
+                11 if tape => store(&mut code, random.byte(), 0xFE04),
+                11 => store(&mut code, random.byte() & 0x7C, 0xFE00),
+                _ => code.extend([0xA2, random.byte(), 0xCA, 0xD0, 0xFD]),
+            }
+        }
+        code
+    }
+
+    #[test]
+    fn running_ahead_matches_single_cycles() {
+        let (mut interrupts, mut colours, mut sounds, mut ahead) = (0, 0, 0, 0_u32);
+        for seed in 1..=48 {
+            let mut random = Random(0x9E37_79B1_u32.wrapping_mul(seed));
+            let tape = seed % 4 == 0;
+            // SEI; CLD; LDX #$FF; TXS; LDA #$0C; STA $FE00; CLI
+            let mut os = vec![
+                0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0xA9, 0x0C, 0x8D, 0x00, 0xFE, 0x58,
+            ];
+            let top = 0xC000 + os.len() as u16;
+            os.extend(random_code(&mut random, 0x1000, tape));
+            let [low, high] = top.to_le_bytes();
+            // JSR $2000; JMP top
+            os.extend([0x20, 0x00, 0x20, 0x4C, low, high]);
+            os.resize(0x3000, 0xEA);
+            // PHA; LDA $FE04; LDA #$70; STA $FE05; INC $70; BNE +2; INC $71; PLA; RTI
+            os.extend([0x48, 0xAD, 0x04, 0xFE, 0xA9, 0x70, 0x8D, 0x05, 0xFE]);
+            os.extend([0xE6, 0x70, 0xD0, 0x02, 0xE6, 0x71, 0x68, 0x40]);
+            os.resize(0x4000, 0xEA);
+            os[0x3FFA..].copy_from_slice(&[0x00, 0xF0, 0x00, 0xC0, 0x00, 0xF0]);
+            let basic = (0..0x4000).map(|_| random.byte()).collect::<Vec<_>>();
+            let mut routine = random_code(&mut random, 0x800, tape);
+            routine.push(0x60);
+            let make = || {
+                let mut electron = AcornElectron::new(os.clone(), basic.clone());
+                electron.ram[0x2000..0x2000 + routine.len()].copy_from_slice(&routine);
+                if tape {
+                    electron.insert_tape(carrier_then_byte(0x5A));
+                }
+                electron
+            };
+            let (mut ran, mut stepped) = (make(), make());
+            for frame in 0..30 {
+                if random.below(4) == 0 {
+                    let (column, row) = (random.below(14), random.below(4));
+                    for electron in [&mut ran, &mut stepped] {
+                        electron.press_key(column, row);
+                    }
+                }
+                let start = stepped.master_ticks;
+                let count = stepped.frame_count;
+                while stepped.frame_count == count {
+                    ahead += u32::from(stepped.can_run_ahead());
+                    stepped.tick_cpu_cycle();
+                }
+                let taken = stepped.master_ticks - start;
+                assert_eq!(
+                    ran.run_native_frame(),
+                    (taken, true),
+                    "seed {seed}, frame {frame}"
+                );
+                let sound = stepped.take_audio_buffer();
+                sounds += sound.windows(2).filter(|pair| pair[0] != pair[1]).count();
+                assert!(
+                    ran.take_audio_buffer() == sound,
+                    "seed {seed}, frame {frame}: sound"
+                );
+                assert!(
+                    ran.framebuffer == stepped.framebuffer,
+                    "seed {seed}, frame {frame}: picture"
+                );
+                assert!(
+                    postcard::to_allocvec(&ran).expect("encode")
+                        == postcard::to_allocvec(&stepped).expect("encode"),
+                    "seed {seed}, frame {frame}: saved state"
+                );
+            }
+            interrupts += u32::from(stepped.ram[0x70]) + 256 * u32::from(stepped.ram[0x71]);
+            let row = stepped.framebuffer.windows(2);
+            colours += row.filter(|pair| pair[0] != pair[1]).count();
+        }
+        assert!(
+            interrupts > 1_000 && colours > 100_000 && sounds > 5_000 && ahead > 5_000_000,
+            "too little: {interrupts} interrupts, {colours} edges, {sounds} sound changes, \
+             {ahead} cycles ahead"
+        );
+    }
 
     fn trap_roms() -> (Vec<u8>, Vec<u8>) {
         // OS ROM: 16 KB. Reset vector at $FFFC = $C000 (top of OS).
