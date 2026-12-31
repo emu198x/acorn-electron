@@ -242,9 +242,9 @@ dependencies = [
 
 [[package]]
 name = "emu198x-shell"
-version = "0.45.0"
+version = "0.45.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f838c0895597b474e4da20e6d533036b6dbcca9c7b582e7740f2f4795a86a8b"
+checksum = "10af78c1d08c5b95eacf55b4c373a4da0201249b77d6b393528ab62d7028e316"
 dependencies = [
  "cpal",
  "debug198x",
@@ -260,9 +260,9 @@ dependencies = [
 
 [[package]]
 name = "emu198x-western-digital-wd1770"
-version = "0.1.1"
+version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08e8d060b2696bd841a0a337d8f29171b0bca09e25e818cd838ee0c094317a27"
+checksum = "ad9d9a3747facdd55f8f236ff5913b8a0825cd241f1f0362a289cae1435e4618"
 dependencies = [
  "serde",
 ]
